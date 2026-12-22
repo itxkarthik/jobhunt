@@ -3,6 +3,7 @@
 package dedup
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
@@ -57,15 +58,50 @@ func Key(j *model.Job) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// tokenSet is a normalized title's distinct words, sorted.
-func tokenSet(title string) []string {
-	ts := strings.Fields(title)
+// matchWords maps word forms to one for matching titles, and level
+// markers to digits: "Engineering" is "engineer", "II" is "2".
+var matchWords = map[string]string{
+	"engineering": "engineer", "engineers": "engineer", "development": "developer", "developers": "developer",
+	"i": "1", "l1": "1", "ii": "2", "l2": "2", "iii": "3", "l3": "3", "iv": "4", "l4": "4",
+}
+
+// fillerWords don't tell two titles apart.
+var fillerWords = []string{"the", "and", "for", "of", "a", "an", "at", "in", "with", "to"}
+
+// titleSet is a title's distinct words for matching, sorted: NormTitle,
+// then matchWords and fillerWords. Key keeps plain NormTitle, so stored
+// keys don't change. "development" stays in "business development" and
+// "research and development", where it isn't "developer".
+func titleSet(title string) []string {
+	var ts []string
+	prev := ""
+	for t := range strings.FieldsSeq(NormTitle(title)) {
+		switch w, ok := matchWords[t]; {
+		case t == "development" && (prev == "business" || prev == "research" || prev == "and"):
+		case ok:
+			t = w
+		}
+		prev = t
+		if !slices.Contains(fillerWords, t) {
+			ts = append(ts, t)
+		}
+	}
 	slices.Sort(ts)
 	return slices.Compact(ts)
 }
 
+// level is a title's level marker ("1" in "SDE 1" or "Engineer I"), or "".
+func level(ts []string) string {
+	for _, t := range ts {
+		if len(t) == 1 && t[0] >= '1' && t[0] <= '9' {
+			return t
+		}
+	}
+	return ""
+}
+
 // jaccard is |a ∩ b| / |a ∪ b| for sorted sets.
-func jaccard(a, b []string) float64 {
+func jaccard[T cmp.Ordered](a, b []T) float64 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0
 	}
@@ -86,27 +122,64 @@ func jaccard(a, b []string) float64 {
 }
 
 // mayMatch is a cheap bound: the Jaccard similarity of sets of sizes m and
-// n is at most min/max, so sizes that far apart can't reach Threshold.
-func mayMatch(m, n int) bool {
-	return float64(min(m, n)) >= Threshold*float64(max(m, n))
+// n is at most min/max, so sizes that far apart can't reach t.
+func mayMatch(m, n int, t float64) bool {
+	return float64(min(m, n)) >= t*float64(max(m, n))
 }
 
-// Threshold is the title similarity at which two postings at the same company
-// with compatible locations are considered one.
-const Threshold = 0.85
+const (
+	// Threshold is the title similarity at which two postings at the same
+	// company with compatible locations are considered one.
+	Threshold = 0.85
+	// nearTitle is the title similarity at which such postings are one if
+	// their descriptions are nearly the same text (descThreshold); Merge
+	// also needs one title's words to contain the other's.
+	nearTitle     = 0.5
+	descThreshold = 0.8
+	// minDescWords: shorter descriptions are mostly the company blurb that
+	// all of its postings share.
+	minDescWords = 100
+	shingleWords = 5
+)
+
+// shingles returns the sorted, distinct hashes (FNV-1a) of desc's runs of
+// shingleWords words, or nil if desc is too short to compare.
+func shingles(desc string) []uint64 {
+	ws := classify.Tokenize(desc)
+	if len(ws) < minDescWords {
+		return nil
+	}
+	out := make([]uint64, 0, len(ws)-shingleWords+1)
+	for i := range len(ws) - shingleWords + 1 {
+		h := uint64(14695981039346656037)
+		for _, w := range ws[i : i+shingleWords] {
+			for k := range len(w) {
+				h = (h ^ uint64(w[k])) * 1099511628211
+			}
+			h = (h ^ ' ') * 1099511628211
+		}
+		out = append(out, h)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
 
 // Merge deduplicates jobs, keeping the richest record of each group and
 // listing every source it came from. Two jobs are one when they link to
 // the same posting (see postingURLs), or are at the same company with
-// similar titles and compatible locations. Input order is preserved for
-// the surviving records.
-func Merge(jobs []model.Job) []model.Job {
-	type entry struct {
-		job  model.Job
-		toks []string // tokenSet of the normalized title
+// compatible locations, no different level ("SDE 1", "SDE 2") and similar
+// titles. After that, two postings on different sources are one when they
+// have the same text (sameText), unless a third posting in all has it too:
+// then the text is the company's template. all is every job that jobs was
+// filtered from, so a filter can't change what merges; nil means jobs.
+// Input order is preserved for the surviving records.
+func Merge(jobs, all []model.Job) []model.Job {
+	if all == nil {
+		all = jobs
 	}
 	byCompany := map[string][]int{} // normalized company -> indices into out
 	byURL := map[string]int{}       // postingURLs -> index into out
+	byKey := map[string]int{}       // Key of every job in jobs -> index into out
 	urls := postingURLs(jobs)
 	var out []entry
 	for i, j := range jobs {
@@ -116,14 +189,15 @@ func Merge(jobs []model.Job) []model.Job {
 		if len(j.Sources) == 0 {
 			j.Sources = []string{j.Source}
 		}
-		co, toks := NormCompany(j.Company), tokenSet(NormTitle(j.Title))
+		co, toks := NormCompany(j.Company), titleSet(j.Title)
 		at := -1
 		if idx, ok := byURL[urls[i]]; ok && urls[i] != "" {
 			at = idx
 		} else if co != "" {
 			for _, idx := range byCompany[co] {
 				e := &out[idx]
-				if mayMatch(len(e.toks), len(toks)) && jaccard(e.toks, toks) >= Threshold && compatible(&e.job, &j) {
+				if mayMatch(len(e.toks), len(toks), Threshold) && sameLevel(e.toks, toks) &&
+					jaccard(e.toks, toks) >= Threshold && compatible(&e.job, &j) {
 					at = idx
 					break
 				}
@@ -136,15 +210,121 @@ func Merge(jobs []model.Job) []model.Job {
 			byCompany[co] = append(byCompany[co], at)
 			out = append(out, entry{job: j, toks: toks})
 		}
+		byKey[j.Key] = at
 		if _, ok := byURL[urls[i]]; !ok && urls[i] != "" {
 			byURL[urls[i]] = at
 		}
 	}
-	res := make([]model.Job, len(out))
-	for i, e := range out {
-		res[i] = e.job
+
+	// Description pass. Candidate pairs are rare, so only for them are the
+	// company's other postings in all read.
+	type pair struct {
+		co   string // byCompany key: a URL merge may have kept another spelling
+		a, b int
+	}
+	var pairs []pair
+	for co, idxs := range byCompany {
+		if co == "" {
+			continue
+		}
+		for x, a := range idxs {
+			for _, b := range idxs[x+1:] {
+				if !shareSource(&out[a].job, &out[b].job) && sameText(&out[a], &out[b]) {
+					pairs = append(pairs, pair{co, a, b})
+				}
+			}
+		}
+	}
+	if len(pairs) == 0 {
+		return jobsOf(out, nil)
+	}
+	want := map[string]bool{} // companies with a pair
+	for _, p := range pairs {
+		want[p.co] = true
+	}
+	others := map[string][]*entry{} // their jobs in all
+	for i := range all {
+		if co := NormCompany(all[i].Company); want[co] {
+			others[co] = append(others[co], &entry{job: all[i], toks: titleSet(all[i].Title)})
+		}
+	}
+	gone := make([]bool, len(out))
+	for _, p := range pairs {
+		e, f := &out[p.a], &out[p.b]
+		template := slices.ContainsFunc(others[p.co], func(x *entry) bool {
+			k := x.job.Key
+			if k == "" {
+				k = Key(&x.job)
+			}
+			if at, ok := byKey[k]; ok && (at == p.a || at == p.b) ||
+				!ok && (slices.Equal(x.toks, e.toks) || slices.Equal(x.toks, f.toks)) {
+				return false // a copy of e or f, not a third posting
+			}
+			return sameText(x, e) || sameText(x, f)
+		})
+		if !template {
+			e.job = combine(e.job, f.job)
+			gone[p.b] = true
+		}
+	}
+	return jobsOf(out, gone)
+}
+
+// entry is a job being merged, with its titleSet and, once read, the
+// shingles of its description.
+type entry struct {
+	job  model.Job
+	toks []string
+	desc []uint64
+	read bool
+}
+
+func (e *entry) shingles() []uint64 {
+	if !e.read {
+		e.desc, e.read = shingles(e.job.Description), true
+	}
+	return e.desc
+}
+
+// sameText: one title's words contain the other's, the classified
+// experience and job type are equal ("Senior Software Engineer" is not
+// "Software Engineer"), and the descriptions are nearly the same text.
+func sameText(e, f *entry) bool {
+	return mayMatch(len(e.toks), len(f.toks), nearTitle) && sameLevel(e.toks, f.toks) &&
+		subset(e.toks, f.toks) && compatible(&e.job, &f.job) &&
+		e.job.Experience == f.job.Experience && e.job.JobType == f.job.JobType &&
+		jaccard(e.shingles(), f.shingles()) >= descThreshold
+}
+
+// jobsOf returns the jobs of out that aren't gone.
+func jobsOf(out []entry, gone []bool) []model.Job {
+	res := make([]model.Job, 0, len(out))
+	for i := range out {
+		if gone == nil || !gone[i] {
+			res = append(res, out[i].job)
+		}
 	}
 	return res
+}
+
+// sameLevel: not two different level markers ("SDE 1", "SDE 2").
+func sameLevel(a, b []string) bool {
+	l, m := level(a), level(b)
+	return l == "" || m == "" || l == m
+}
+
+// subset reports whether the smaller of two sorted sets is inside the other.
+func subset(a, b []string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	i := 0
+	for _, t := range b {
+		if i < len(a) && a[i] == t {
+			i++
+		}
+	}
+	return i == len(a)
 }
 
 // trackingParams are query parameters that say where a click came from,
@@ -202,6 +382,11 @@ func postingURL(raw string) string {
 		return ""
 	}
 	return host + path + "?" + q.Encode()
+}
+
+// shareSource reports whether a and b came from a source in common.
+func shareSource(a, b *model.Job) bool {
+	return slices.ContainsFunc(a.Sources, func(s string) bool { return slices.Contains(b.Sources, s) })
 }
 
 // compatible: same city, or overlapping countries, or one side unknown.

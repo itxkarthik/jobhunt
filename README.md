@@ -20,7 +20,7 @@ Use it from the terminal, a TUI, or a local web UI. It also keeps a list of star
 - **Less noise.** Classifies each job's type, level, work mode, CS area and visa support, then filters out what you didn't ask for.
 - **Pay and stipends.** Shows what a job pays when the posting says (`₹15k/mo`, `$40/hr`, `₹6L–8L/yr`), and flags unpaid internships; `--paid-only` drops them.
 - **City filter.** `--city Bangalore,Kozhikode` keeps jobs in those cities under any spelling or case, plus remote jobs you can do from there.
-- **No duplicates.** Merges the same posting found on different sources: the same link, or the same company with a near-identical title.
+- **No duplicates.** Merges the same posting found on different sources: the same link, or the same company with a near-identical title ("Backend Engineering Intern" and "Backend Engineer Intern") or a shorter version of the title and the same description.
 - **Ranked results.** Scores every job 0–100 for how well it fits your search.
 - **New-job tracking.** Marks jobs you haven't seen before with ★; `--new-only` shows just those.
 - **Application tracker.** saved → applied → OA → interview → offer / rejected, with notes and history. A posting that hasn't shown up in your searches for 2 weeks is marked "not listed": it has probably closed.
