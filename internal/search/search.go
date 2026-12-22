@@ -128,7 +128,7 @@ func (e *Engine) Run(ctx context.Context, f model.Filters) (*Result, error) {
 	res := &Result{Reports: reports, Total: len(all)}
 	now := time.Now()
 	res.RunAt = now
-	res.Jobs = dedup.Merge(Filter(all, f, e.Classifier, now))
+	res.Jobs = dedup.Merge(Filter(all, f, e.Classifier, now), all)
 	rk := &rank.Ranker{W: e.Weights, Classifier: e.Classifier, Now: now}
 	kw := classify.NewTermSet(f.Keywords)
 	for i := range res.Jobs {
