@@ -1,5 +1,5 @@
 # Company job boards queried directly through their ATS's public API.
-# Every slug was checked live on 2026-10-24 (startups added 2026-11-13). Run `jobhunt sources --check-boards`
+# Every slug was checked live on 2026-10-24 (startups added 2026-11-13, Indian startups 2026-12-23). Run `jobhunt sources --check-boards`
 # to find stale ones.
 #
 # To customize, copy this file to ~/.config/jobhunt/companies.yaml; that file
@@ -66,6 +66,7 @@ companies:
   - {name: Cerebras,         ats: ashby,      slug: cerebras,     countries: [IN, US, CA]}
   - {name: Lambda,           ats: ashby,      slug: lambda,       countries: [IN, US]}
   - {name: Temporal,         ats: ashby,      slug: temporal,     countries: [IN, US], remote: true}
+  - {name: PubMatic,         ats: greenhouse, slug: pubmatic,     countries: [IN, US]}
 
   # --- Japan -----------------------------------------------------------------
   - {name: Woven by Toyota,  ats: lever,      slug: woven-by-toyota, countries: [JP, US]}
@@ -91,6 +92,14 @@ companies:
   - {name: DevRev,           ats: greenhouse, slug: devrev,                         countries: [IN, US]}
   - {name: SpotDraft,        ats: ashby,      slug: spotdraft,                      countries: [IN, US]}
   - {name: Pocket FM,        ats: lever,      slug: pocketfm,                       countries: [IN]}
+  - {name: Reo.Dev,          ats: ashby,      slug: reo-dev,                        countries: [IN]}
+  - {name: Hevo Data,        ats: lever,      slug: hevodata,                       countries: [IN]}
+  - {name: CloudSEK,         ats: greenhouse, slug: cloudsek,                       countries: [IN]}
+  - {name: Bureau,           ats: ashby,      slug: bureau,                         countries: [IN]}
+  - {name: Apna,             ats: workable,   slug: apna,                           countries: [IN]}
+  - {name: Zenoti,           ats: greenhouse, slug: zenoti,                         countries: [IN, US]}
+  - {name: Ema,              ats: ashby,      slug: ema,                            countries: [IN, US]}
+  - {name: OpenObserve,      ats: ashby,      slug: openobserve-careers,            countries: [IN, US]}
   - {name: Turing,           ats: greenhouse, slug: turing,                         countries: [IN, US], remote: true}
   - {name: Starburst,        ats: greenhouse, slug: starburst,                      countries: [IN, US], remote: true}
   - {name: Anyscale,         ats: ashby,      slug: anyscale,                       countries: [US, IN]}
